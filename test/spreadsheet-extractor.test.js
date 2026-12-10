@@ -100,6 +100,67 @@ test('limita hojas, filas y columnas en lugar de leer un archivo desbordante', a
   assert.equal(result.truncated, true);
 });
 
+test('la cabecera informa del rango real de filas y del recorte de columnas', async () => {
+  // Filas 1, 7 y 400: decir sólo "3 filas" hacía que el modelo pidiera mal los rangos.
+  const sparse = await buildWorkbook({
+    sheets: [{ name: 'Rare', rows: [
+      '<row r="1"><c r="A1"><v>1</v></c><c r="E1"><v>5</v></c></row>',
+      '<row r="7"><c r="A7"><v>7</v></c></row>',
+      '<row r="400"><c r="A400"><v>400</v></c></row>'
+    ] }]
+  });
+  const info = await extractSpreadsheet(sparse);
+  assert.match(info.text, /--- Hoja "Rare" · filas 1-400 \(3 leídas\) · columnas A-E \(5\) ---/);
+  assert.equal(info.sheets[0].firstRow, 1);
+  assert.equal(info.sheets[0].lastRow, 400);
+  assert.match(info.text, /^400\t400$/m);
+
+  // Una celda más allá de la columna 80 (CC y siguientes) debe declararse, no desaparecer.
+  const wide = await buildWorkbook({
+    sheets: [{ name: 'Ancha', rows: ['<row r="1"><c r="A1"><v>1</v></c><c r="CD1"><v>ancho</v></c></row>'] }]
+  });
+  const wideResult = await extractSpreadsheet(wide);
+  assert.equal(wideResult.truncated, true);
+  assert.equal(wideResult.sheets[0].columnsTruncated, true);
+  assert.match(wideResult.text, /recortada a 80 columnas/);
+});
+
+test('conserva el salto de línea de una celda y preserva la estructura de filas', async () => {
+  const buffer = await buildWorkbook({
+    sharedStrings: '<si><t>Línea1\nLínea2</t></si><si><t>normal</t></si>',
+    sheets: [{ name: 'Multilinea', rows: [
+      '<row r="1"><c r="A1" t="s"><v>0</v></c></row>',
+      '<row r="2"><c r="A2" t="s"><v>1</v></c></row>'
+    ] }]
+  });
+  const result = await extractSpreadsheet(buffer);
+  // El contenido sigue ocupando una línea por fila: el buscador y el lector de
+  // rangos se apoyan en eso.
+  assert.equal(result.text.split('\n').filter((line) => /^\d+\t/.test(line)).length, 2);
+  assert.match(result.text, /Línea1⏎Línea2/);
+});
+
+test('un formato de número personalizado no se confunde con una fecha', async () => {
+  const styles = '<?xml version="1.0"?><styleSheet>'
+    + '<numFmts count="2"><numFmt numFmtId="164" formatCode="0&quot;m&quot;"/><numFmt numFmtId="165" formatCode="[$-409]d mmm yyyy"/><numFmt numFmtId="166" formatCode="[Red]#,##0.00"/></numFmts>'
+    + '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>';
+  const buffer = await buildWorkbook({
+    styles,
+    sheets: [{ name: 'Fmt', rows: [
+      '<row r="1"><c r="A1" s="1"><v>45292</v></c><c r="B1" s="2"><v>45292</v></c><c r="C1" s="3"><v>45292</v></c><c r="D1" s="0"><v>45292</v></c></row>'
+    ] }]
+  });
+  const result = await extractSpreadsheet(buffer);
+  const row = result.text.split('\n').at(-1).split('\t');
+  // `0"m"` es un formato de minutos, no de mes: 45292 sigue siendo número.
+  assert.equal(row[1], '45292');
+  // `[$-409]d mmm yyyy` sí es de fecha.
+  assert.equal(row[2], '2024-01-01');
+  // `[Red]#,##0.00` y el formato general tampoco.
+  assert.equal(row[3], '45292');
+  assert.equal(row[4], '45292');
+});
+
 test('rechaza archivos que no son una hoja de cálculo', async () => {
   await assert.rejects(extractSpreadsheet(Buffer.from('no soy un zip')), /no es una hoja de cálculo válida/);
   const zip = new JSZip();

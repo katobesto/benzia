@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import JSZip from 'jszip';
 
 import { createChatApp } from '../src/chat.js';
 
@@ -170,4 +171,57 @@ test('sirve la interfaz de chat sin exponer su configuración', async (t) => {
     body: JSON.stringify({ doc: extractedPayload.doc })
   });
   assert.equal(foreignText.status, 404);
+});
+
+// Punta a punta con un .xlsx real: se sube, se guarda en el servidor y se
+// consulta por número de fila real y por estadísticas de columna.
+test('un .xlsx subido al chat se consulta por fila real y por estadísticas', async (t) => {
+  const store = {
+    getSettings: () => ({}),
+    findKeyByToken: (token) => (token === 'valid-user-token' ? { id: 'key-1', name: 'QA', pausedAt: null, revokedAt: null } : null)
+  };
+  const app = createChatApp({ config: {}, store });
+  const { server, baseUrl } = await listen(app);
+  t.after(() => { server.closeAllConnections?.(); server.close(); });
+
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types/>');
+  zip.file('xl/workbook.xml', '<?xml version="1.0"?><workbook><sheets><sheet name="Ventas" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>');
+  zip.file('xl/sharedStrings.xml', '<?xml version="1.0"?><sst><si><t>Producto</t></si><si><t>Café</t></si></sst>');
+  zip.file('xl/worksheets/sheet1.xml', '<?xml version="1.0"?><worksheet><sheetData>'
+    + '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>Importe</v></c></row>'
+    + '<row r="7"><c r="A7" t="s"><v>1</v></c><c r="B7"><v>1250</v></c></row>'
+    + '<row r="12"><c r="A12"><v>x</v></c><c r="B12"><v>430.5</v></c></row>'
+    + '</sheetData></worksheet>');
+  const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'ventas.xlsx');
+  const uploaded = await fetch(`${baseUrl}/api/attachments/extract`, {
+    method: 'POST', headers: { authorization: 'Bearer valid-user-token' }, body: form
+  });
+  assert.equal(uploaded.status, 200);
+  const payload = await uploaded.json();
+  assert.equal(payload.kind, 'xlsx');
+  // El navegador recibe el rango real de filas para poder describir el adjunto.
+  assert.equal(payload.sheets[0].name, 'Ventas');
+  assert.equal(payload.sheets[0].rows, 3);
+  assert.equal(payload.sheets[0].firstRow, 1);
+  assert.equal(payload.sheets[0].lastRow, 12);
+
+  const query = async (body) => (await (await fetch(`${baseUrl}/api/document/query`, {
+    method: 'POST', headers: { authorization: 'Bearer valid-user-token', 'content-type': 'application/json' },
+    body: JSON.stringify({ doc: payload.doc, ...body })
+  })).json()).result;
+
+  assert.match(await query({ action: 'outline' }), /"Ventas" · filas 1-12 \(3 con contenido\) · 2 columnas/);
+  // offset = número de fila de Excel, no posición entre las leídas.
+  const row12 = await query({ action: 'rows', sheet: 'Ventas', offset: 12 });
+  assert.match(row12, /^12\tx\t430\.5$/m);
+  assert.doesNotMatch(row12, /Café/);
+  assert.match(await query({ action: 'stats', sheet: 'Ventas' }), /suma 1680\.5/);
+  assert.match(await query({ action: 'search', query: 'cafe' }), /celda A7: Café/);
+  assert.match(await query({ action: 'text', offset: 0, limit: 10 }), /sigue en offset=10/);
+  assert.match(await query({ action: 'noexiste' }), /Acción no admitida/);
 });

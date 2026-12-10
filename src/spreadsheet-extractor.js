@@ -29,7 +29,16 @@ const MAX_XML_CHARS = 24 * 1024 * 1024;
 const BUILTIN_DATE_FORMAT_IDS = new Set([
   14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58
 ]);
-const DATE_TOKEN = /(?:^|[^\\])(?:[dmyhs]|\[[hms]+\])/i;
+
+// Un formato es de fecha/hora si queda algún token d/m/y/h/s al quitar lo que no
+// cuenta: literales entre comillas (`0"m"` no es una fecha), escapes `\x` y los
+// corchetes que no sean tiempo (`[Red]`, `[$-409]`, `[>=100]`). `[h]:mm` sí lo es.
+function looksLikeDateFormat(code) {
+  let rest = String(code || '');
+  rest = rest.replace(/\[[^\]]*\]/g, (token) => (/^\[[hms]+\]$/i.test(token) ? '\u0000' : ''));
+  rest = rest.replace(/"[^"]*"/g, '').replace(/\\.[^"]*"?/g, '');
+  return /[dmyhs]/i.test(rest);
+}
 
 function parseXml(raw, label) {
   if (raw.length > MAX_XML_CHARS) throw new Error(`${label} es demasiado grande para procesarlo.`);
@@ -94,6 +103,30 @@ export function columnLabel(index) {
   return label;
 }
 
+// Nombre seguro para el delimitador de bloque: las comillas dobles sí son
+// válidas en un nombre de hoja, y una sin escapar rompería el parseo posterior.
+function sheetLabel(name) {
+  return String(name || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n\t]+/g, ' ').slice(0, 120);
+}
+
+// Cabecera común a todos los bloques. Dice el rango REAL de filas y columnas,
+// no sólo cuántas se leyeron: entre la fila 1 y la 400 puede haber huecos, y el
+// modelo necesita saberlo para pedir el rango correcto.
+function sheetHeaderText(sheet) {
+  const rowCount = sheet.rows.length;
+  const parts = [
+    `filas ${sheet.firstRow}-${sheet.lastRow} (${rowCount} leída${rowCount === 1 ? '' : 's'})`,
+    sheet.columns > 1
+      ? `columnas A-${columnLabel(sheet.columns - 1)} (${sheet.columns})`
+      : `1 columna`
+  ];
+  if (sheet.hidden) parts.push('oculta');
+  if (sheet.truncated) parts.push(`recortada a ${SPREADSHEET_MAX_ROWS_PER_SHEET} filas`);
+  if (sheet.columnsTruncated) parts.push(`recortada a ${SPREADSHEET_MAX_COLUMNS} columnas`);
+  if (sheet.error) parts.push('no legible');
+  return `--- Hoja "${sheetLabel(sheet.name)}" · ${parts.join(' · ')} ---`;
+}
+
 // Excel guarda fechas como días desde 1899-12-30 (epoch 1900) o 1904-01-01.
 // Sin esta conversión el modelo vería "45352" donde el usuario ve "01/01/2024".
 function serialToIsoDate(serial, use1904) {
@@ -135,7 +168,7 @@ function readDateStyleFlags(document) {
   for (const numFmt of elementsByLocalName(document.documentElement, 'numFmt')) {
     const id = Number(attr(numFmt, 'numFmtId'));
     const code = attr(numFmt, 'formatCode');
-    if (Number.isInteger(id) && code) custom.set(id, DATE_TOKEN.test(code));
+    if (Number.isInteger(id) && code) custom.set(id, looksLikeDateFormat(code));
   }
   const cellXfs = elementsByLocalName(document.documentElement, 'cellXfs')[0];
   for (const xf of childrenOf(cellXfs, 'xf')) {
@@ -149,6 +182,7 @@ function readSheetRows({ document, sharedStrings, dateStyleFlags, use1904 }) {
   const sheetData = elementsByLocalName(document.documentElement, 'sheetData')[0];
   const rows = [];
   let truncated = false;
+  let columnsTruncated = false;
   for (const rowNode of childrenOf(sheetData, 'row')) {
     if (rows.length >= SPREADSHEET_MAX_ROWS_PER_SHEET) { truncated = true; break; }
     const cells = new Map();
@@ -157,7 +191,7 @@ function readSheetRows({ document, sharedStrings, dateStyleFlags, use1904 }) {
       const reference = parseCellReference(attr(cellNode, 'r'));
       const column = reference ? reference.column : nextColumn;
       nextColumn = column + 1;
-      if (column < 0 || column >= SPREADSHEET_MAX_COLUMNS) continue;
+      if (column < 0 || column >= SPREADSHEET_MAX_COLUMNS) { columnsTruncated = true; continue; }
       const type = attr(cellNode, 't') || 'n';
       let value = '';
       if (type === 'inlineStr') {
@@ -184,7 +218,14 @@ function readSheetRows({ document, sharedStrings, dateStyleFlags, use1904 }) {
           }
         }
       }
-      value = String(value).replace(/\s+/g, ' ').trim();
+      value = String(value)
+        // Un salto de línea dentro de una celda es información (una lista en una
+        // sola celda), pero rompería el formato de filas por tabuladores: se
+        // conserva con un marcador visible en lugar de desaparecer.
+        .replace(/\r\n?|\n/g, '⏎')
+        .replace(/[\t\u0000-\u001F]+/g, ' ')
+        .replace(/[ \u00A0]+/g, ' ')
+        .trim();
       if (value) cells.set(column, value.length > SPREADSHEET_MAX_CELL_CHARS ? `${value.slice(0, SPREADSHEET_MAX_CELL_CHARS)}…` : value);
     }
     const usedColumns = [...cells.keys()];
@@ -194,7 +235,7 @@ function readSheetRows({ document, sharedStrings, dateStyleFlags, use1904 }) {
     for (let column = 0; column <= lastColumn; column += 1) row.push(cells.get(column) ?? '');
     rows.push({ number: parseCellReference(`A${attr(rowNode, 'r') || rows.length + 1}`)?.row ?? rows.length, values: row });
   }
-  return { rows, truncated };
+  return { rows, truncated, columnsTruncated };
 }
 
 function resolveSheetTargets(workbookDocument, relsDocument) {
@@ -267,11 +308,16 @@ export async function extractSpreadsheet(buffer) {
     try {
       parsed = parseXml(raw, `La hoja "${sheet.name}"`);
     } catch (error) {
-      sheets.push({ name: sheet.name, hidden: sheet.state === 'hidden' || sheet.state === 'veryHidden', rows: [], columns: 0, truncated: false, error: error.message });
+      sheets.push({
+        name: sheet.name,
+        hidden: sheet.state === 'hidden' || sheet.state === 'veryHidden',
+        rows: [], rowNumbers: [], columns: 0, lastRow: 0, truncated: false, columnsTruncated: false,
+        error: error.message
+      });
       continue;
     }
-    const { rows, truncated: rowsTruncated } = readSheetRows({ document: parsed, sharedStrings, dateStyleFlags, use1904 });
-    if (rowsTruncated) truncated = true;
+    const { rows, truncated: rowsTruncated, columnsTruncated } = readSheetRows({ document: parsed, sharedStrings, dateStyleFlags, use1904 });
+    if (rowsTruncated || columnsTruncated) truncated = true;
     const columns = rows.reduce((widest, row) => Math.max(widest, row.values.length), 0);
     sheets.push({
       name: sheet.name,
@@ -279,13 +325,16 @@ export async function extractSpreadsheet(buffer) {
       rows: rows.map((row) => row.values),
       rowNumbers: rows.map((row) => row.number + 1),
       columns,
-      truncated: rowsTruncated
+      firstRow: rows.length ? rows[0].number + 1 : 0,
+      lastRow: rows.length ? rows[rows.length - 1].number + 1 : 0,
+      truncated: rowsTruncated,
+      columnsTruncated
     });
   }
   if (!sheets.length) throw new Error('No se ha podido leer ninguna hoja de cálculo.');
 
   const blocks = sheets.map((sheet) => {
-    const header = `--- Hoja "${sheet.name}" · ${sheet.rows.length} fila${sheet.rows.length === 1 ? '' : 's'} × ${sheet.columns} columna${sheet.columns === 1 ? '' : 's'}${sheet.hidden ? ' · oculta' : ''}${sheet.truncated ? ' · recortada' : ''} ---`;
+    const header = sheetHeaderText(sheet);
     if (sheet.error) return `${header}\n(No se pudo leer esta hoja: ${sheet.error})`;
     if (!sheet.rows.length) return `${header}\n(sin contenido)`;
     const lines = [];
@@ -299,6 +348,18 @@ export async function extractSpreadsheet(buffer) {
   return {
     text: blocks.join('\n\n'),
     truncated,
-    sheets: sheets.map(({ name, rows, columns, hidden, truncated: sheetTruncated, error }) => ({ name, rows: rows.length, columns, hidden, truncated: sheetTruncated, ...(error ? { error } : {}) }))
+    // `firstRow`/`lastRow` son el rango REAL: una hoja con 3 filas sueltas entre
+    // la 1 y la 400 no se lee igual que una tabla continua de 3 filas.
+    sheets: sheets.map(({ name, rows, columns, firstRow, lastRow, hidden, truncated: sheetTruncated, columnsTruncated, error }) => ({
+      name,
+      rows: rows.length,
+      columns,
+      firstRow,
+      lastRow,
+      hidden,
+      truncated: sheetTruncated,
+      columnsTruncated,
+      ...(error ? { error } : {})
+    }))
   };
 }

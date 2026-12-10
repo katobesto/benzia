@@ -15,6 +15,11 @@ const requests = [];
 const savedAt = '2026-10-15T08:00:00.000Z';
 const image = { kind: 'image', name: 'pixel.png', size: 68, type: 'image/png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=' };
 const document = { kind: 'document', name: 'nota.txt', size: 10, type: 'text/plain', documentKind: 'txt', text: 'Documento conservado' };
+const spreadsheet = {
+  kind: 'document', name: 'ventas.xlsx', size: 20480, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  documentKind: 'xlsx', text: 'Extracto de la hoja', doc: '0123456789abcdef0123456789abcdef', totalChars: 1200, truncated: false,
+  sheets: [{ name: 'Ventas', rows: 3, columns: 5, firstRow: 1, lastRow: 400, hidden: false, truncated: false }]
+};
 const finalCode = '\n\n```vb.net\nDim valor As Integer = 42\n```\n\n```html\n<!doctype html><html><body>Vista previa</body></html>\n```\n\n<img src=x onerror="alert(1)"><script>alert(1)</script>\n[enlace](javascript:alert(1))';
 
 before(async () => {
@@ -72,7 +77,7 @@ async function openChat({ long = false, workers = true } = {}) {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(({ long, workers, image, document, savedAt }) => {
+  await page.addInitScript(({ long, workers, image, document, spreadsheet, savedAt }) => {
     if (top !== self) return;
     if (!workers) window.Worker = class { constructor() { throw new Error('Workers disabled for test'); } };
     // Seed only the first navigation; reload must exercise the real saved data.
@@ -82,7 +87,7 @@ async function openChat({ long = false, workers = true } = {}) {
     const messages = long ? Array.from({ length: 120 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Mensaje ${i}\n\n${'Contenido de historial **conservado**. '.repeat(8)}` })) : [];
     if (long) {
       messages.splice(10, 0, { role: 'system', content: 'Sistema guardado' });
-      messages[0].attachments = [image, document];
+      messages[0].attachments = [image, document, spreadsheet];
     }
     localStorage.setItem('benzIA_chat_conversations_v1', JSON.stringify([{ id: 'saved', title: 'Chat guardado', model: 'test-model', createdAt: savedAt, updatedAt: savedAt, instructions: { preset: 'ciencia', custom: 'Responde en español.' }, messages }]));
     localStorage.setItem('benzIA_chat_active_v1', 'saved');
@@ -137,6 +142,12 @@ test('historial largo: actualiza con mensajes de sistema, conserva el DOM y env�
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('benzIA_chat_conversations_v1'))[0]);
   assert.equal(saved.createdAt, savedAt);
   assert.equal(saved.messages[0].attachments[1].text, document.text);
+  // La tarjeta de la hoja muestra el rango REAL de filas y el ID sigue vivo tras
+  // recargar, para poder seguirla consultando con read_document.
+  const sheetCard = await page.locator('.message:first-child .message-attachment.document').last().textContent();
+  assert.match(sheetCard, /1 hoja \(1-400 filas × 5 col\)/);
+  assert.equal(saved.messages[0].attachments[2].doc, spreadsheet.doc);
+  assert.equal(saved.messages[0].attachments[2].sheets[0].lastRow, 400);
   assert.equal(saved.instructions.custom, 'Responde en español.');
   assert.equal(saved.messages.at(-1).stats.outputTokens, 222);
   assert.deepEqual(errors, []);
