@@ -135,13 +135,18 @@ Antes de enviar, el chat estima los tokens del contexto (con un peso mayor para 
 
 Un turno completo (investigación, reintentos de protocolo y lectura de documentos) comparte un único `AbortController`, de modo que **Detener** cancela todas sus fases y no sólo la última petición.
 
-### Contexto web con Brave Search
+### Contexto web con Brave Search y buscadores gratuitos
 
-Desde **Configuración → Contexto web · Brave Search** puede guardar el token de [Brave Search](https://api.search.brave.com/api-reference/web/search/get). El secreto se conserva en SQLite sólo en el servidor y nunca se entrega al navegador ni al proveedor local. Una vez configurado, el chat muestra el botón **Web**: al activarlo para un mensaje, benzIA consulta la API Web estándar de Brave, incorpora hasta seis fuentes con sus extractos sólo a esa respuesta, y muestra las fuentes al usuario.
+El chat consulta buscadores desde el servidor y añade hasta seis fuentes con sus extractos sólo a esa respuesta. Brave es la opción premium; DuckDuckGo, SearXNG y Wikipedia son gratuitos y no requieren clave. Desde **Configuración → Contexto web · buscadores** se elige el buscador del chat y se configura cada proveedor:
 
-El contexto recuperado se marca como contenido externo no confiable antes de llegar al modelo; no se persiste junto a las conversaciones ni forma parte del siguiente turno. El endpoint protegido `POST /chat/api/web-search` requiere una clave de usuario válida. Brave limita la consulta a 400 caracteres/50 palabras, usa búsqueda segura moderada y aplica un timeout de 30 segundos. Puede cambiar el endpoint HTTPS desde el panel si Brave ofrece una ruta distinta; el predeterminado es `https://api.search.brave.com/res/v1/web/search`.
+- **Brave Search (premium)** — guarda el token de [Brave Search](https://api.search.brave.com/api-reference/web/search/get) en SQLite, sólo en el servidor; nunca se entrega al navegador ni al proveedor local. Limita la consulta a 400 caracteres/50 palabras, usa búsqueda segura moderada y un timeout de 30 segundos. El endpoint HTTPS es configurable (predeterminado `https://api.search.brave.com/res/v1/web/search`).
+- **SearXNG (gratuito)** — instancia propia con `format=json` activado en su `settings.yml`; se consulta sin clave.
+- **DuckDuckGo (gratuito, sin clave)** — scraping de los endpoints `html` y `lite`; detecta páginas de verificación anti-bots y reintenta en el endpoint alternativo.
+- **Wikipedia (gratuito, sin clave)** — API de acción de MediaWiki con `generator=search` para respuestas de referencia.
 
-Al usar el botón **Web**, el chat inicia una investigación visible: el backend entrega al modelo local una ventana de hasta 12 mensajes para decidir primero si la web aporta valor. Si hace falta, genera entre una y tres consultas autónomas, ejecuta esas búsquedas de Brave en paralelo, descarta URLs repetidas y construye un dossier de hasta ocho fuentes; si no, continúa directamente con la respuesta y lo comunica en la interfaz. El navegador recibe eventos SSE de planificación, búsquedas, selección de evidencia y respuesta final; muestra esos pasos y las fuentes, pero nunca el razonamiento interno ni los prompts de sistema. Las citas `[n]` que el modelo incluya en la respuesta se convierten en enlaces a esas fuentes. Si el planificador no devuelve JSON válido o falla, benzIA usa una consulta contextual de respaldo en lugar de interrumpir el turno. La llamada de planificación queda registrada como telemetría atribuida al token; la respuesta final continúa atravesando el gateway normal.
+En modo **Automático** se prueba cada proveedor en orden (Brave si hay clave → SearXNG si hay instancia → DuckDuckGo) y sólo se reporta error si todos fallan. El contexto recuperado se marca como contenido externo no confiable antes de llegar al modelo; no se persiste junto a las conversaciones ni forma parte del siguiente turno. El endpoint protegido `POST /chat/api/web-search` requiere una clave de usuario válida.
+
+Al usar el botón **Web**, el chat inicia una investigación visible: el backend entrega al modelo local una ventana de hasta 12 mensajes para decidir primero si la web aporta valor. Si hace falta, genera entre una y tres consultas autónomas, ejecuta esas búsquedas en paralelo con el buscador configurado (o su cadena de failover), descarta URLs repetidas y construye un dossier de hasta ocho fuentes; si no, continúa directamente con la respuesta y lo comunica en la interfaz. El navegador recibe eventos SSE de planificación, búsquedas, selección de evidencia y respuesta final; muestra esos pasos y las fuentes, pero nunca el razonamiento interno ni los prompts de sistema. Las citas `[n]` que el modelo incluya en la respuesta se convierten en enlaces a esas fuentes. Si el planificador no devuelve JSON válido o falla, benzIA usa una consulta contextual de respaldo en lugar de interrumpir el turno. La llamada de planificación queda registrada como telemetría atribuida al token; la respuesta final continúa atravesando el gateway normal.
 
 ## Métricas y caché del proveedor
 
@@ -173,6 +178,8 @@ No se guardan prompts, mensajes, embeddings ni respuestas. Cada métrica contien
 | `LM_STUDIO_BASE_URL` | `http://127.0.0.1:1234` | Servidor de Proveedor IA Local |
 | `BRAVE_SEARCH_ENDPOINT` | `https://api.search.brave.com/res/v1/web/search` | Endpoint opcional de contexto web de Brave |
 | `BRAVE_SEARCH_API_KEY` | — | Clave opcional de Brave Search; también configurable desde el panel |
+| `SEARX_ENDPOINT` | — | Instancia SearXNG propia (con `format=json`) para búsqueda gratuita; también configurable desde el panel |
+| `WIKIPEDIA_ENDPOINT` | `https://es.wikipedia.org/w/api.php` | API de acción de MediaWiki para la búsqueda gratuita de referencia |
 | `METRICS_RETENTION_DAYS` | `30` | Retención de telemetría |
 | `REQUEST_TIMEOUT_MS` | `900000` | Límite de espera de cabeceras upstream y de respuestas no streaming (15 minutos por defecto); los streams no tienen timeout por inactividad ni duración total. |
 | `RATE_LIMIT_AUTH_PER_MINUTE` | `20` | Intentos fallidos por IP y minuto |

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { formatBraveContext, normalizeBraveEndpoint, validateSearchQuery } from '../src/brave-search.js';
+import { formatBraveContext, normalizeBraveEndpoint } from '../src/brave-search.js';
+import { validateSearchQuery } from '../src/search-common.js';
 
 test('valida el endpoint y la consulta de Brave antes de hacer peticiones externas', () => {
   assert.equal(normalizeBraveEndpoint('https://api.search.brave.com/res/v1/web/search/'), 'https://api.search.brave.com/res/v1/web/search');

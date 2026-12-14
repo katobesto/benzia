@@ -6,7 +6,7 @@ import express from 'express';
 import multer from 'multer';
 
 import { extractAccessToken } from './access-auth.js';
-import { validateSearchQuery } from './brave-search.js';
+import { validateSearchQuery } from './search-common.js';
 import { DOCUMENT_MAX_BYTES, DOCUMENT_MAX_CHARS, documentKind, extractDocument } from './document-extractor.js';
 import { DOCUMENT_TOOL_MAX_RESULT_CHARS, DocumentToolStore, queryDocument } from './document-tools.js';
 import { jsonBodyErrorHandler } from './http-errors.js';
@@ -15,6 +15,7 @@ import { RateLimiter } from './rate-limit.js';
 import { securityHeaders } from './security-headers.js';
 import { resolveSearchProvider, runWebSearch } from './web-search.js';
 import { fetchWebPage } from './web-fetch.js';
+import { DEFAULT_WIKI_ENDPOINT } from './wikipedia-search.js';
 
 const chatPublicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../chat-public');
 const vendorDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../node_modules');
@@ -106,7 +107,9 @@ export function createChatApp({ config, store, rateLimiter: configuredRateLimite
     return {
       endpoint: settings.braveSearchEndpoint || config.braveSearchEndpoint,
       apiKey: settings.braveSearchApiKey ?? config.braveSearchApiKey,
-      provider: settings.webSearchProvider || 'auto'
+      provider: settings.webSearchProvider || 'auto',
+      searxEndpoint: settings.searxEndpoint || config.searxEndpoint || '',
+      wikipediaEndpoint: settings.wikipediaEndpoint || config.wikipediaEndpoint || DEFAULT_WIKI_ENDPOINT
     };
   };
   app.get('/api/branding', (_req, res) => {
@@ -161,11 +164,12 @@ export function createChatApp({ config, store, rateLimiter: configuredRateLimite
   };
   app.get('/api/config', auth, (req, res) => {
     const settings = braveSettings();
-    const provider = resolveSearchProvider({ provider: settings.provider, hasBraveKey: Boolean(settings.apiKey) });
+    const provider = resolveSearchProvider({ provider: settings.provider, braveSearchApiKey: settings.apiKey, searxEndpoint: settings.searxEndpoint });
     res.json({
       endpoint: '/v1',
       identity: { id: req.accessKey.id, name: req.accessKey.name },
-      webSearchAvailable: provider === 'brave' ? Boolean(settings.apiKey) : true,
+      // La búsqueda ya nunca depende sólo de Brave: hay gratuitos de reserva.
+      webSearchAvailable: true,
       webSearchProvider: provider,
       paused: Boolean(req.accessKey.pausedAt)
     });
@@ -181,7 +185,13 @@ export function createChatApp({ config, store, rateLimiter: configuredRateLimite
     const settings = braveSettings();
     try {
       const result = await runWebSearch({
-        settings: { braveSearchEndpoint: settings.endpoint, braveSearchApiKey: settings.apiKey, webSearchProvider: settings.provider },
+        settings: {
+          braveSearchEndpoint: settings.endpoint,
+          braveSearchApiKey: settings.apiKey,
+          webSearchProvider: settings.provider,
+          searxEndpoint: settings.searxEndpoint,
+          wikipediaEndpoint: settings.wikipediaEndpoint
+        },
         query
       });
       return res.json(result);

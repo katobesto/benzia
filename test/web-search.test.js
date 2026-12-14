@@ -1,17 +1,61 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { normalizeSearchProvider, resolveSearchProvider } from '../src/web-search.js';
-import { parseDuckDuckGoResults, formatDuckDuckGoContext } from '../src/duckduckgo-search.js';
+import { normalizeSearchProvider, resolveSearchProvider, resolveSearchChain } from '../src/web-search.js';
+import { parseDuckDuckGoResults, formatDuckDuckGoContext, parseDuckDuckGoLiteResults } from '../src/duckduckgo-search.js';
+import { parseSearxResults } from '../src/searx-search.js';
+import { parseWikiResults } from '../src/wikipedia-search.js';
 
-test('resuelve el proveedor de búsqueda según la configuración y la clave de Brave', () => {
-  assert.equal(resolveSearchProvider({ provider: 'auto', hasBraveKey: true }), 'brave');
-  assert.equal(resolveSearchProvider({ provider: 'auto', hasBraveKey: false }), 'duckduckgo');
-  assert.equal(resolveSearchProvider({ provider: 'duckduckgo', hasBraveKey: true }), 'duckduckgo');
-  assert.equal(resolveSearchProvider({ provider: 'brave', hasBraveKey: false }), 'brave');
-  assert.equal(resolveSearchProvider({ provider: 'inexistente', hasBraveKey: false }), 'duckduckgo');
+test('resuelve el proveedor de búsqueda según la configuración', () => {
+  assert.equal(resolveSearchProvider({ provider: 'auto', braveSearchApiKey: 'clave' }), 'brave');
+  assert.equal(resolveSearchProvider({ provider: 'auto', braveSearchApiKey: '', searxEndpoint: 'https://s.example' }), 'searxng');
+  assert.equal(resolveSearchProvider({ provider: 'auto', braveSearchApiKey: 'clave', searxEndpoint: 'https://s.example' }), 'brave');
+  assert.equal(resolveSearchProvider({ provider: 'auto' }), 'duckduckgo');
+  assert.equal(resolveSearchProvider({ provider: 'duckduckgo', braveSearchApiKey: 'clave' }), 'duckduckgo');
   assert.equal(normalizeSearchProvider('  DuckDuckGo '), 'duckduckgo');
   assert.equal(normalizeSearchProvider(undefined), 'auto');
+});
+
+test('la cadena automática prioriza premium y gratuitos configurados', () => {
+  assert.deepEqual(resolveSearchChain({ provider: 'auto', braveSearchApiKey: 'clave', searxEndpoint: 'https://s.example' }), ['brave', 'searxng', 'duckduckgo']);
+  assert.deepEqual(resolveSearchChain({ provider: 'auto', searxEndpoint: 'https://s.example' }), ['searxng', 'duckduckgo']);
+  assert.deepEqual(resolveSearchChain({ provider: 'auto' }), ['duckduckgo']);
+  assert.deepEqual(resolveSearchChain({ provider: 'wikipedia' }), ['wikipedia']);
+});
+
+test('parsea resultados de SearXNG con formato JSON', () => {
+  const result = parseSearxResults({
+    results: [
+      { title: 'Fuente A', url: 'https://a.example/pagina', content: 'Extracto A.' },
+      { title: 'Fuente B', url: 'https://b.example/pagina', content: 'Extracto B.' }
+    ]
+  });
+  assert.equal(result.sources.length, 2);
+  assert.equal(result.sources[0].url, 'https://a.example/pagina');
+  assert.match(result.context, /\[1\] Fuente A\nURL: https:\/\/a\.example\/pagina/);
+});
+
+test('parsea resultados de la API de Wikipedia', () => {
+  const result = parseWikiResults({
+    query: {
+      pages: {
+        '1': { title: 'Madrid', ns: 0, fullurl: 'https://es.wikipedia.org/wiki/Madrid', extract: 'Capital de España.' },
+        '2': { title: 'Wikipedia:Borrador', ns: -1, fullurl: 'https://es.wikipedia.org/wiki/Wikipedia:Borrador', extract: 'Ignorado.' }
+      }
+    }
+  });
+  assert.equal(result.sources.length, 1);
+  assert.equal(result.sources[0].url, 'https://es.wikipedia.org/wiki/Madrid');
+});
+
+test('parsea la tabla de resultados del endpoint lite de DuckDuckGo', () => {
+  const html = `
+    <tr><td>1.</td><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Flite.example%2Fpagina&rut=x">Fuente lite</a></td></tr>
+    <tr><td></td><td class="result-snippet">Extracto del endpoint lite.</td></tr>`;
+  const sources = parseDuckDuckGoLiteResults(html);
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].url, 'https://lite.example/pagina');
+  assert.equal(sources[0].title, 'Fuente lite');
 });
 
 test('analiza los resultados HTML de DuckDuckGo y decodifica los enlaces de redirección', () => {

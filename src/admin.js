@@ -8,6 +8,8 @@ import express from 'express';
 import { adminAuth } from './admin-auth.js';
 import { DEFAULT_BRAVE_SEARCH_ENDPOINT, normalizeBraveEndpoint } from './brave-search.js';
 import { normalizeSearchProvider } from './web-search.js';
+import { normalizeSearxEndpoint } from './searx-search.js';
+import { normalizeWikiEndpoint, DEFAULT_WIKI_ENDPOINT } from './wikipedia-search.js';
 import { CAPABILITIES_FILENAME, loadModelCapabilities, sanitizeModelCapabilities } from './model-capabilities.js';
 import { buildOverviewPayload } from './overview.js';
 import { fetchProviderModels, normalizeProviderBaseUrl, normalizeVisibleModels, publicExternalProviders, sanitizeExternalProviders, PROVIDER_ID_PATTERN } from './providers.js';
@@ -369,6 +371,8 @@ export function createAdminApp({ config, store, liveActivity }) {
       braveSearchEndpoint: settings.braveSearchEndpoint || config.braveSearchEndpoint || DEFAULT_BRAVE_SEARCH_ENDPOINT,
       hasBraveSearchApiKey,
       webSearchProvider: normalizeSearchProvider(settings.webSearchProvider),
+      searxEndpoint: settings.searxEndpoint || config.searxEndpoint || '',
+      wikipediaEndpoint: settings.wikipediaEndpoint || config.wikipediaEndpoint || DEFAULT_WIKI_ENDPOINT,
       externalProviders: publicExternalProviders(externalProviders),
       branding: sanitizeBranding(settings.branding || {}),
       codexOpenAI: { connected: Boolean(settings.codexOpenAI?.connected), selectedModel: settings.codexOpenAI?.selectedModel || '', models: settings.codexOpenAI?.models || [] },
@@ -409,6 +413,20 @@ export function createAdminApp({ config, store, liveActivity }) {
     if (typeof req.body.braveSearchApiKey === 'string' && req.body.braveSearchApiKey.length) patch.braveSearchApiKey = req.body.braveSearchApiKey.trim();
     if (req.body.clearBraveSearchApiKey === true) patch.braveSearchApiKey = '';
     if ('webSearchProvider' in req.body) patch.webSearchProvider = normalizeSearchProvider(req.body.webSearchProvider);
+    if ('searxEndpoint' in req.body) {
+      try {
+        patch.searxEndpoint = req.body.searxEndpoint ? normalizeSearxEndpoint(req.body.searxEndpoint) : '';
+      } catch (error) {
+        return res.status(400).json({ error: error.message || 'La URL de SearXNG no es válida.' });
+      }
+    }
+    if ('wikipediaEndpoint' in req.body) {
+      try {
+        patch.wikipediaEndpoint = req.body.wikipediaEndpoint ? normalizeWikiEndpoint(req.body.wikipediaEndpoint) : '';
+      } catch (error) {
+        return res.status(400).json({ error: error.message || 'La URL de Wikipedia no es válida.' });
+      }
+    }
     if ('externalProviders' in req.body) {
       try {
         const previous = Array.isArray(store.getSettings().externalProviders) ? store.getSettings().externalProviders : [];

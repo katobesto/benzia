@@ -1,10 +1,7 @@
+import { MAX_SOURCES, MAX_SNIPPET_CHARS, MAX_CONTEXT_CHARS, safeSource, validateSearchQuery } from './search-common.js';
+
 const DEFAULT_ENDPOINT = 'https://api.search.brave.com/res/v1/web/search';
 const LLM_CONTEXT_ENDPOINT = 'https://api.search.brave.com/res/v1/llm/context';
-const MAX_QUERY_CHARS = 400;
-const MAX_QUERY_WORDS = 50;
-const MAX_SOURCES = 6;
-const MAX_SNIPPET_CHARS = 1_600;
-const MAX_CONTEXT_CHARS = 18_000;
 
 export const DEFAULT_BRAVE_SEARCH_ENDPOINT = DEFAULT_ENDPOINT;
 
@@ -12,31 +9,6 @@ export function normalizeBraveEndpoint(value) {
   const url = new URL(String(value || DEFAULT_ENDPOINT));
   if (url.protocol !== 'https:') throw new Error('El endpoint de Brave debe usar HTTPS.');
   return url.toString().replace(/\/+$/, '');
-}
-
-export function validateSearchQuery(value) {
-  const query = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
-  if (!query) throw new Error('Escribe una consulta para buscar en Internet.');
-  if (query.length > MAX_QUERY_CHARS || query.split(' ').length > MAX_QUERY_WORDS) {
-    throw new Error('La consulta admite hasta 400 caracteres y 50 palabras.');
-  }
-  return query;
-}
-
-function safeSource(entry) {
-  if (!entry || typeof entry.url !== 'string') return null;
-  let url;
-  try {
-    url = new URL(entry.url);
-    if (!['http:', 'https:'].includes(url.protocol)) return null;
-  } catch {
-    return null;
-  }
-  const title = String(entry.title || url.hostname).replace(/\s+/g, ' ').trim().slice(0, 220);
-  const snippets = Array.isArray(entry.snippets)
-    ? entry.snippets.map((snippet) => String(snippet || '').replace(/\s+/g, ' ').trim()).filter(Boolean)
-    : [];
-  return { url: url.toString(), title: title || url.hostname, hostname: url.hostname, snippets };
 }
 
 export function formatBraveContext(payload) {

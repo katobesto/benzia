@@ -90,7 +90,8 @@ test('sirve la interfaz de chat sin exponer su configuración', async (t) => {
   assert.deepEqual(await paused.json(), {
     endpoint: '/v1',
     identity: { id: 'key-2', name: 'Equipo pausado' },
-    webSearchAvailable: false,
+    // La búsqueda ya no depende de Brave: siempre hay un proveedor gratuito.
+    webSearchAvailable: true,
     webSearchProvider: 'brave',
     paused: true
   });
@@ -100,7 +101,7 @@ test('sirve la interfaz de chat sin exponer su configuración', async (t) => {
   assert.deepEqual(await allowed.json(), {
     endpoint: '/v1',
     identity: { id: 'key-1', name: 'Equipo QA' },
-    webSearchAvailable: false,
+    webSearchAvailable: true,
     webSearchProvider: 'brave',
     paused: false
   });
@@ -108,7 +109,9 @@ test('sirve la interfaz de chat sin exponer su configuración', async (t) => {
   const unavailableSearch = await fetch(`${baseUrl}/api/web-search`, {
     method: 'POST', headers: { authorization: 'Bearer valid-user-token', 'content-type': 'application/json' }, body: JSON.stringify({ query: 'benzIA' })
   });
-  assert.equal(unavailableSearch.status, 503);
+  // Brave sin clave ya no es un error de configuración: la cadena automática
+  // cae a los gratuitos, que aquí también fallan por red, y devuelve 502.
+  assert.equal(unavailableSearch.status, 502);
   assert.doesNotMatch(await unavailableSearch.text(), /valid-user-token/);
 
   const unavailableResearch = await fetch(`${baseUrl}/api/research/stream`, {

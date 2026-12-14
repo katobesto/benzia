@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
-import { resolveSearchProvider, runWebSearch } from './web-search.js';
+import { runWebSearch } from './web-search.js';
+import { DEFAULT_WIKI_ENDPOINT } from './wikipedia-search.js';
 import { extractUsage } from './usage.js';
 import { routeForModel } from './providers.js';
 
@@ -121,15 +122,12 @@ export async function runResearch({ config, store, accessKey, model, messages, e
     braveSearchEndpoint: stored.braveSearchEndpoint || config.braveSearchEndpoint,
     braveSearchApiKey: stored.braveSearchApiKey ?? config.braveSearchApiKey,
     webSearchProvider: stored.webSearchProvider || 'auto',
+    searxEndpoint: stored.searxEndpoint || config.searxEndpoint || '',
+    wikipediaEndpoint: stored.wikipediaEndpoint || config.wikipediaEndpoint || DEFAULT_WIKI_ENDPOINT,
     externalProviders: Array.isArray(stored.externalProviders) ? stored.externalProviders : []
   };
   const safeMessages = normalizeResearchMessages(messages);
   if (!safeMessages.length) throw new Error('No hay contexto suficiente para investigar.');
-  if (resolveSearchProvider({ provider: settings.webSearchProvider, hasBraveKey: Boolean(settings.braveSearchApiKey) }) === 'brave' && !settings.braveSearchApiKey) {
-    const error = new Error('La búsqueda web no está configurada. Pide al administrador que añada la clave de Brave o cambie el buscador a DuckDuckGo.');
-    error.status = 503;
-    throw error;
-  }
 
   emit('research.status', { step: 'planning', label: 'Entendiendo tu consulta' });
   const plan = config.researchDirectSearch ? fallbackPlan(safeMessages) : await planWithModel({ config, settings, model: config.researchPlannerModel || model, messages: safeMessages, accessKey, store, signal });

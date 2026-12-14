@@ -1,20 +1,16 @@
-import { validateSearchQuery } from './brave-search.js';
+import {
+  MAX_SOURCES,
+  MAX_SNIPPET_CHARS,
+  MAX_CONTEXT_CHARS,
+  decodeEntities,
+  stripTags,
+  searchError,
+  validateSearchQuery,
+  fetchSearchPage
+} from './search-common.js';
 
 const DDG_ENDPOINT = 'https://html.duckduckgo.com/html/';
-const MAX_SOURCES = 6;
-const MAX_SNIPPET_CHARS = 1_600;
-const MAX_CONTEXT_CHARS = 18_000;
-
-const decodeEntities = (value) => String(value || '')
-  .replace(/&nbsp;/gi, ' ')
-  .replace(/&lt;/gi, '<')
-  .replace(/&gt;/gi, '>')
-  .replace(/&quot;/gi, '"')
-  .replace(/&#(\d+);/g, (_match, code) => String.fromCodePoint(Number(code)))
-  .replace(/&#x([0-9a-f]+);/gi, (_match, code) => String.fromCodePoint(parseInt(code, 16)))
-  .replace(/&amp;/gi, '&');
-
-const stripTags = (value) => decodeEntities(String(value || '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+const DDG_LITE_ENDPOINT = 'https://lite.duckduckgo.com/lite/';
 
 // DuckDuckGo envuelve cada destino en //duckduckgo.com/l/?uddg=<urlencoded>&rut=...
 function resolveResultUrl(href) {
@@ -62,6 +58,31 @@ export function parseDuckDuckGoResults(html) {
   return sources;
 }
 
+// El endpoint lite de DuckDuckGo usa una tabla sencilla:
+// una fila <a class="result-link"> y otra <td class="result-snippet">.
+export function parseDuckDuckGoLiteResults(html) {
+  const document = String(html || '');
+  const sources = [];
+  const seen = new Set();
+  const blocks = document.split(/(?=<a[^>]+class="result-link")/i).slice(1);
+  for (const block of blocks) {
+    const link = block.match(/<a[^>]+class="result-link"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!link) continue;
+    const url = resolveResultUrl(link[1]);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || seen.has(url.toString())) continue;
+    seen.add(url.toString());
+    const snippet = (block.match(/<td[^>]+class="result-snippet"[^>]*>([\s\S]*?)<\/td>/i)?.[1] || '').trim();
+    sources.push({
+      title: stripTags(link[2]) || url.hostname,
+      url: url.toString(),
+      hostname: url.hostname,
+      snippets: snippet ? [stripTags(snippet).slice(0, MAX_SNIPPET_CHARS)] : []
+    });
+    if (sources.length >= MAX_SOURCES) break;
+  }
+  return sources;
+}
+
 export function formatDuckDuckGoContext(sources) {
   let remaining = MAX_CONTEXT_CHARS;
   const evidence = sources.map((source) => {
@@ -82,37 +103,31 @@ export function formatDuckDuckGoContext(sources) {
 
 export async function searchDuckDuckGo({ query, signal, endpoint = DDG_ENDPOINT }) {
   const normalizedQuery = validateSearchQuery(query);
-  const url = new URL(endpoint);
-  url.searchParams.set('q', normalizedQuery);
-  url.searchParams.set('kl', 'es-es');
-  let response;
+  const buildUrl = (base) => {
+    const url = new URL(base);
+    url.searchParams.set('q', normalizedQuery);
+    url.searchParams.set('kl', 'es-es');
+    return url.toString();
+  };
+
+  const request = async (base, parse) => {
+    const html = await fetchSearchPage({ url: buildUrl(base), signal });
+    return parse(html);
+  };
+
+  // El endpoint html puede devolver un captcha (202 con anomaly.js): en ese
+  // caso se reintenta en el endpoint lite, que suele pasar el filtro.
+  let sources;
   try {
-    response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        accept: 'text/html',
-        'accept-language': 'es',
-        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) benzIA-gateway/1.0'
-      },
-      signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])])
-    });
-  } catch (cause) {
-    const error = new Error('No se pudo conectar con DuckDuckGo Search.');
-    error.status = 502;
-    error.cause = cause;
-    throw error;
+    sources = await request(endpoint, parseDuckDuckGoResults);
+  } catch (error) {
+    if (error.status === 503 && endpoint !== DDG_LITE_ENDPOINT) {
+      sources = await request(DDG_LITE_ENDPOINT, parseDuckDuckGoLiteResults);
+    } else {
+      throw error;
+    }
   }
-  if (response.status === 429 || response.status === 403) {
-    const error = new Error('DuckDuckGo ha limitado temporalmente las consultas. Reintenta en un momento.');
-    error.status = 429;
-    throw error;
-  }
-  if (!response.ok) {
-    const error = new Error('DuckDuckGo no pudo completar la búsqueda.');
-    error.status = 502;
-    throw error;
-  }
-  const sources = parseDuckDuckGoResults(await response.text());
+
   const result = formatDuckDuckGoContext(sources);
   return { query: normalizedQuery, ...result };
 }

@@ -443,9 +443,12 @@ function renderSettings() {
   $('#brave-search-endpoint').value = settings.braveSearchEndpoint;
   $('#web-search-provider').value = settings.webSearchProvider || 'auto';
   $('#brave-search-key').placeholder = settings.hasBraveSearchApiKey ? 'Configurada · vacío para conservar' : 'Sin configurar';
+  $('#searx-endpoint').value = settings.searxEndpoint || '';
+  $('#wikipedia-endpoint').value = settings.wikipediaEndpoint || '';
   const braveStatus = $('#brave-search-status');
-  braveStatus.className = `connection-pill ${settings.hasBraveSearchApiKey ? 'online' : ''}`;
-  braveStatus.innerHTML = `<i></i> ${settings.hasBraveSearchApiKey ? 'listo para chat' : 'sin configurar'}`;
+  const configuredCount = (settings.hasBraveSearchApiKey ? 1 : 0) + (settings.searxEndpoint ? 1 : 0) + 2;
+  braveStatus.className = 'connection-pill online';
+  braveStatus.innerHTML = `<i></i> ${settings.webSearchProvider === 'auto' ? 'automático' : settings.webSearchProvider} · ${configuredCount} fuente${configuredCount === 1 ? '' : 's'}`;
   updateEndpointPreview();
   $('#gateway-port').textContent = settings.gatewayPort;
   $('#admin-port').textContent = settings.adminPort;
@@ -1181,6 +1184,8 @@ $('#settings-form').addEventListener('submit', async (event) => {
       publicGatewayUrl: $('#public-gateway-url').value,
       braveSearchEndpoint: $('#brave-search-endpoint').value,
       webSearchProvider: $('#web-search-provider').value,
+      searxEndpoint: $('#searx-endpoint').value,
+      wikipediaEndpoint: $('#wikipedia-endpoint').value,
       externalProviders: (state.settings.externalProviders || []).map((provider) => ({ id: provider.id, originalId: provider.originalId, name: provider.name, baseUrl: provider.baseUrl, apiKey: provider.apiKey, keepApiKey: provider.hasApiKey && !provider.apiKey, visibleModels: provider.visibleModels ?? null })),
       codexSelectedModel: $('#codex-model-select').value,
       branding: { name: $('#branding-name').value, logoDataUrl: state.settings.branding.logoDataUrl },

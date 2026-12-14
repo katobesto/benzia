@@ -32,6 +32,8 @@ export function loadConfig() {
     llamaCppLogPath: process.env.LLAMA_CPP_LOG_PATH || '',
     braveSearchEndpoint: normalizeBraveEndpoint(process.env.BRAVE_SEARCH_ENDPOINT || DEFAULT_BRAVE_SEARCH_ENDPOINT),
     braveSearchApiKey: process.env.BRAVE_SEARCH_API_KEY || '',
+    searxEndpoint: (process.env.SEARX_ENDPOINT || '').trim(),
+    wikipediaEndpoint: (process.env.WIKIPEDIA_ENDPOINT || '').trim(),
     dataDir: path.resolve(process.env.DATA_DIR || './data'),
     requestTimeoutMs: numberFromEnv('REQUEST_TIMEOUT_MS', 900000, { min: 1000, max: 1800000 }),
     rateLimitAuthPerMinute: numberFromEnv('RATE_LIMIT_AUTH_PER_MINUTE', 20, { min: 1, max: 10000 }),
