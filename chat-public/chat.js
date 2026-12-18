@@ -693,7 +693,7 @@ function attachmentIcon(attachment) {
 // Resumen de las hojas del adjunto, para que el usuario vea qué se leyó
 // (número real de filas, no sólo el tamaño del archivo).
 function sheetSummary(attachment) {
-  const sheets = Array.isArray(attachment.sheets) ? attachment.sheets : [];
+  const sheets = Array.isArray(attachment?.sheets) ? attachment.sheets : [];
   if (!sheets.length) return '';
   const first = sheets[0];
   const rows = first.lastRow ? `${first.firstRow}-${first.lastRow}` : String(first.rows || 0);
@@ -1199,16 +1199,16 @@ function contentForModel(message, useTools = false) {
   // La estructura de hojas viaja en la referencia: el modelo puede pedir filas o
   // estadísticas directamente y se ahorra la consulta "outline".
   const sheetNote = (attachment) => {
-    const sheets = Array.isArray(attachment.sheets) ? attachment.sheets : [];
+    const sheets = Array.isArray(attachment?.sheets) ? attachment.sheets : [];
     if (!sheets.length) return '';
     return ` Hojas: ${sheets.map((sheet) => {
-      const rows = sheet.lastRow ? `filas ${sheet.firstRow}-${sheet.lastRow}` : `${sheet.rows} filas`;
-      return `"${sheet.name.replace(/["<>]/g, '')}" (${rows} × ${sheet.columns} col)`;
+      const range = sheet.lastRow ? `filas ${sheet.firstRow}-${sheet.lastRow}` : `${sheet.rows || 0} fila${sheet.rows === 1 ? '' : 's'}`;
+      return `"${String(sheet.name || '').replace(/["<>]/g, '')}" (${range} × ${sheet.columns || 0} col)`;
     }).join(', ')}.`;
   };
   const documentContext = documents.map((attachment) => (
     queryable
-      ? `\n\n<documento id="${attachment.doc}" nombre="${attachment.name.replace(/["<>]/g, '')}" tipo="${attachment.documentKind}" longitud="${attachment.totalChars || attachment.text.length}">\nDocumento adjunto.${sheetNote()} Su contenido no está incluido: consúltalo con la herramienta read_document (actions: outline, rows con offset = número de fila real, stats para totales por columna, search, text).\n</documento>`
+      ? `\n\n<documento id="${attachment.doc}" nombre="${attachment.name.replace(/["<>]/g, '')}" tipo="${attachment.documentKind}" longitud="${attachment.totalChars || attachment.text.length}">\nDocumento adjunto.${sheetNote(attachment)} Su contenido no está incluido: consúltalo con la herramienta read_document (actions: outline, rows con offset = número de fila real, stats para totales por columna, search, text).\n</documento>`
       : `\n\n<documento nombre="${attachment.name.replace(/["<>]/g, '')}">\n${fullText(attachment).replace(/<\/?documento\b/gi, (tag) => tag.replace('<', '&lt;'))}\n</documento>`
   )).join('');
   const documentWarning = documents.length
